@@ -326,14 +326,13 @@ python src/avaliar.py
 
 ### Testes e cobertura funcional
 
-- 77 testes automatizados no total, incluindo testes sem chamadas externas.
+- 78 testes automatizados no total, incluindo testes sem chamadas externas.
 - Execuções reais com Groq e DeepSeek.
 - Validação da integração com a API da arXiv utilizando resposta gravada e chamada real.
 - Avaliação de consultas SQL, recuperação documental, cálculos, pesquisas e recusas.
 
 ### Próximos passos
 
-- [ ] Publicar a demonstração em FastAPI, que já roda localmente.
 - [ ] Realizar novas execuções da avaliação para medir variabilidade e consistência.
 - [ ] Ampliar a quantidade de perguntas por modelo.
 - [ ] Confirmar o nome comercial e a identificação definitiva do modelo DeepSeek utilizado.
