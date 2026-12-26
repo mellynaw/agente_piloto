@@ -1,0 +1,21 @@
+# Configuração do provedor de LLM. Trocar de provedor = mudar `provedor` abaixo
+# (ou definir AGENTE_PROVEDOR no ambiente). Nenhuma chave fica aqui: só o nome da
+# variável de ambiente que a guarda.
+#
+# Para trocar só o modelo sem editar o arquivo: AGENTE_MODELO=... no ambiente.
+
+[llm]
+provedor = "groq"
+
+[provedores.groq]
+base_url = "https://api.groq.com/openai/v1"
+modelo = "openai/gpt-oss-120b"     # tool calling confirmado em 2026-12-25 (teste_groq_tools.py)
+env_chave = "GROQ_API_KEY"
+
+[provedores.deepseek]
+base_url = "https://api.deepseek.com"
+# deepseek-flash: modelo econômico, com tool calling segundo a tabela oficial de preços
+# (api-docs.deepseek.com/quick_start/pricing, lida em 2026-12-26). Preço de entrada
+# (cache miss) US$ 0,15 fora do pico e US$ 0,30 no pico, por 1M tokens; saída US$ 0,60 e US$ 1,20.
+modelo = "deepseek-flash"
+env_chave = "DEEPSEEK_API_KEY"
