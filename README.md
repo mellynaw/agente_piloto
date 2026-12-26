@@ -1,141 +1,357 @@
-# Agente Piloto
+# Agente Piloto — Tool-Calling AI Agent
 
-Agente com tool calling que opera uma plataforma fictícia de modelos de linguagem. Ele responde
-perguntas de engenharia de IA combinando três fontes: um banco de operação (SQL), uma base de
-runbooks e políticas (RAG) e uma API pública de artigos.
+Agente de IA com **tool calling** que opera uma plataforma fictícia de modelos de linguagem. O sistema interpreta perguntas sobre engenharia de IA e decide quais ferramentas utilizar para consultar diferentes fontes de informação: um banco de dados operacional (SQL), uma base de documentação técnica (RAG) e uma API pública de artigos científicos (arXiv).
 
-Tudo que é de empresa, pessoa, preço e incidente é inventado. A API pública será a da arXiv,
-sem chave (a confirmar na documentação antes do uso).
+O projeto explora o ciclo completo de execução de um agente: seleção de ferramentas pelo modelo, execução controlada pelo código, retorno dos resultados ao modelo e geração de respostas fundamentadas nas fontes consultadas.
 
-Projeto de portfólio. O RAG de transcrições (`~/projetos_claude/rag_transcricoes`) é o estudo
-de caso: a busca dele é a base da ferramenta de documentos, e as métricas de avaliação seguem o
-mesmo modelo.
+> **Projeto de portfólio:** todos os nomes de empresas, pessoas, modelos, preços e incidentes apresentados no cenário são fictícios. Os dados operacionais são sintéticos e reproduzíveis.
+
+O projeto também aproveita aprendizados de um estudo anterior de RAG sobre transcrições (`~/projetos_claude/rag_transcricoes`). A estratégia de recuperação de documentos e o modelo de avaliação desse estudo serviram como referência para a construção da ferramenta de busca documental.
+
+---
 
 ## Objetivo
 
-Mostrar o ciclo completo de um agente: o modelo escolhe a ferramenta, o código executa, o
-resultado volta ao modelo, com limite de passos, tratamento de erro, trace e avaliação medida.
+Demonstrar a construção de um agente de IA capaz de combinar diferentes ferramentas para resolver problemas que exigem consulta a dados, recuperação de conhecimento e integração com serviços externos.
 
-## Ferramentas planejadas
+O foco está não apenas no funcionamento do tool calling, mas também nos aspectos de engenharia necessários para construir um sistema confiável:
 
-| Ferramenta | Fonte | Observação |
+- **Tool calling:** o modelo identifica quando precisa de uma ferramenta e seleciona qual utilizar.
+- **Execution loop:** o código executa as ferramentas e devolve os resultados ao modelo.
+- **Controle de execução:** limite de passos, validação de argumentos e tratamento de erros.
+- **Segurança:** restrições de acesso ao banco de dados e execução controlada de operações.
+- **Observabilidade:** rastreamento das chamadas, argumentos, latência, tokens e custos.
+- **Evaluation:** testes com perguntas e respostas esperadas para medir precisão, seleção de ferramentas e comportamento do agente.
+
+## Arquitetura funcional
+
+O agente dispõe de quatro ferramentas, cada uma responsável por uma fonte ou capacidade específica.
+
+| Ferramenta | Fonte | Responsabilidade |
 |---|---|---|
-| `buscar_docs` | RAG sobre `dados/docs/*.md` | Busca top-k com citação do arquivo |
-| `consultar_banco` | SQLite (`dados/plataforma.db`) | Só SELECT, com allowlist de tabelas e limite de linhas |
-| `calcular` | Expressão aritmética segura | Evita que o modelo faça conta de cabeça |
-| `buscar_artigos` | API pública da arXiv (sem chave) | Intervalo mínimo de 3 s entre chamadas; testes com resposta gravada |
+| `buscar_docs` | RAG sobre `dados/docs/*.md` | Recuperar informações de runbooks e políticas, identificando arquivo e seção de origem. |
+| `consultar_banco` | SQLite (`dados/plataforma.db`) | Consultar informações operacionais por meio de SQL, com restrições de segurança. |
+| `calcular` | Expressões aritméticas | Executar cálculos de forma determinística, sem depender da capacidade matemática do modelo. |
+| `buscar_artigos` | API pública da arXiv | Pesquisar artigos científicos sem necessidade de chave de API. |
 
-## Dados
+### Fluxo de execução
 
-`src/gerar_dados.py` gera `dados/plataforma.db` com semente fixa. As tabelas são `modelos`,
-`servicos`, `chamadas` (60 mil linhas, seis meses), `deploys`, `avaliacoes` e `incidentes`.
+1. O usuário envia uma pergunta.
+2. O modelo interpreta a solicitação e decide se precisa utilizar uma ou mais ferramentas.
+3. O agente valida os argumentos e executa a ferramenta selecionada.
+4. O resultado da execução retorna ao modelo.
+5. O modelo pode utilizar o resultado, solicitar outra ferramenta ou formular a resposta final.
+6. O sistema registra o trace da execução para análise posterior.
 
-Padrões embutidos, usados pelas perguntas de avaliação:
+O loop possui limite de seis passos e contempla tratamento de erros, evitando execuções indefinidas.
 
-- o `atlas-medio` tem cerca de 26% de erros 429 em dias úteis entre 9h e 11h, contra 2% no
-  resto do tempo;
-- o prompt v3 do atendimento (3 a 10/11/2026) tem nota de avaliação em torno de 70, contra 84
-  da v2, e taxa de erro de ferramenta de cerca de 7%, contra 1%; foi revertido em 10/11;
-- o `copiloto_vendas` ultrapassa o orçamento em dezembro, por aumento de tokens por chamada.
+---
 
-`dados/docs/` tem quatro runbooks escritos à mão: limite de requisições, política de orçamento,
-checklist de deploy de prompt e severidades de incidente. Eles são a fonte de verdade do RAG.
+## Cenário e dados
 
-## Decisões
+O ambiente simula uma plataforma de operação de modelos de linguagem, com informações sobre serviços, chamadas, deploys, avaliações e incidentes.
 
-- Dados sintéticos gerados por script com semente fixa, reproduzíveis e sem dados de pessoas
-  reais. Os preços são fictícios e não representam tabelas de nenhum provedor.
-- Provedor de LLM trocável por configuração, sem mudar código. O cliente usa a interface
-  compatível com a OpenAI; `config.toml` define `base_url`, nome do modelo e a variável de
-  ambiente com a chave. Candidatos: Groq (demo gratuito), DeepSeek, OpenAI.
-- Provedor de embeddings também trocável: OpenAI (`text-embedding-3-small`, como no RAG de
-  transcrições) ou um modelo local gratuito.
-- Loop do agente escrito à mão antes de qualquer framework.
-- Modelos da família SWE (Cognition) não entram como opção: não verifiquei disponibilidade
-  em API gratuita.
+Os dados são gerados por `src/gerar_dados.py`, utilizando uma semente fixa para garantir reprodutibilidade.
 
-## Etapas
+### Banco de dados
 
-1. Dados sintéticos e runbooks. Feito (ver "Estado atual").
-2. Implementar as ferramentas, com testes sem chamar a API.
-3. Loop do agente com tool calling, limite de passos e erros devolvidos ao modelo.
-4. Trace por passo (ferramenta, argumentos, latência, tokens, custo).
-5. Avaliação: perguntas com resposta esperada calculada por SQL (para `consultar_banco`) ou pelo
-   trecho do runbook (para `buscar_docs`). Mede acerto, uso das ferramentas certas e passos.
-   Compara com a versão só com RAG.
-6. Demo pública (FastAPI + Docker) e texto de estudo de caso.
+Arquivo: `dados/plataforma.db`
 
-## Como rodar
+Tabelas:
 
-Gerar os dados:
+- `modelos`
+- `servicos`
+- `chamadas`
+- `deploys`
+- `avaliacoes`
+- `incidentes`
+
+A tabela `chamadas` contém aproximadamente 60 mil registros, distribuídos ao longo de seis meses.
+
+### Cenários operacionais
+
+O conjunto de dados contém padrões intencionais utilizados para testar a capacidade do agente de investigar situações e identificar problemas:
+
+**1. Erros de limite de requisições**
+
+O modelo `atlas-medio` apresenta aproximadamente 26% de erros HTTP 429 em dias úteis, entre 9h e 11h, contra aproximadamente 2% no restante do período.
+
+**2. Regressão após atualização de prompt**
+
+A versão v3 do prompt de atendimento, utilizada entre 3 e 10/11/2026, apresenta nota de avaliação próxima de 70, contra 84 da versão v2. A taxa de erros de ferramenta também aumenta, de aproximadamente 1% para 7%. A versão anterior foi restaurada em 10/11.
+
+**3. Estouro de orçamento**
+
+O serviço `copiloto_vendas` ultrapassa o orçamento em dezembro devido ao aumento da quantidade de tokens consumidos por chamada.
+
+### Base documental
+
+O diretório `dados/docs/` contém quatro runbooks elaborados manualmente:
+
+- Limites de requisições.
+- Política de orçamento.
+- Checklist de deploy de prompts.
+- Classificação de severidade de incidentes.
+
+Esses documentos representam a fonte de verdade da ferramenta de recuperação documental.
+
+---
+
+## Decisões de engenharia
+
+### 1. Dados sintéticos e reprodutibilidade
+
+Os dados são gerados por script, com semente fixa e sem utilização de informações de pessoas reais.
+
+Os preços e demais indicadores financeiros são fictícios e não representam tabelas comerciais de provedores.
+
+### 2. Provedor de LLM intercambiável
+
+A integração com modelos é desacoplada da lógica do agente.
+
+O cliente utiliza uma interface compatível com a API da OpenAI, permitindo trocar o provedor por configuração, sem alterar o código de execução.
+
+O arquivo `config.toml` define:
+
+- `base_url`
+- Nome do modelo.
+- Variável de ambiente utilizada para recuperar a chave de API.
+
+Provedores considerados:
+
+- Groq — experimentação com modelos disponíveis no plano gratuito.
+- DeepSeek.
+- OpenAI.
+
+### 3. Provedor de embeddings intercambiável
+
+A arquitetura permite utilizar OpenAI (`text-embedding-3-small`), seguindo a experiência do projeto anterior de RAG, ou um modelo local gratuito.
+
+A implementação atual de `buscar_docs` utiliza BM25, sem embeddings, devido ao tamanho reduzido da documentação. A possibilidade de substituição fica isolada no módulo de busca.
+
+### 4. Agente implementado sem framework
+
+O loop de execução foi desenvolvido manualmente antes da adoção de qualquer framework de agentes.
+
+A decisão permite controlar diretamente o ciclo de tool calling, as validações, os limites de execução e o tratamento de erros.
+
+### 5. Segurança na execução de ferramentas
+
+As operações são executadas por código controlado, e não diretamente pelo modelo.
+
+Entre as restrições implementadas estão:
+
+- Consultas exclusivamente `SELECT`.
+- Banco SQLite em modo somente leitura.
+- Allowlist de tabelas.
+- Limite de linhas retornadas.
+- Limite de tempo de execução.
+- Cálculos aritméticos sem utilização de `eval`.
+
+### 6. Seleção de modelos
+
+Os testes iniciais foram realizados com modelos disponibilizados pelo Groq e com DeepSeek.
+
+Modelos da família SWE, da Cognition, não foram incluídos como opção porque sua disponibilidade em API gratuita não foi verificada.
+
+---
+
+## Avaliação
+
+A avaliação utiliza um conjunto de perguntas com respostas esperadas, permitindo verificar não apenas se o agente responde, mas também se utiliza corretamente as ferramentas disponíveis.
+
+As perguntas estão organizadas em diferentes categorias:
+
+- Consultas operacionais.
+- Recuperação documental.
+- Perguntas que combinam diferentes fontes.
+- Cálculos.
+- Pesquisas de artigos científicos.
+- Recusas de operações não autorizadas.
+
+A avaliação considera:
+
+- Correção da resposta.
+- Seleção e utilização das ferramentas adequadas.
+- Quantidade de passos executados.
+- Comportamento diante de erros.
+- Respeito às restrições de execução.
+
+As respostas esperadas são verificadas por SQL, para consultas ao banco, ou por trechos dos runbooks, para recuperação documental.
+
+A proposta também prevê comparar o comportamento do agente com uma implementação baseada exclusivamente em RAG.
+
+### Resultados experimentais
+
+Os resultados abaixo representam execuções reais realizadas em 25 e 26/12/2026. Não representam uma garantia de desempenho em execuções futuras.
+
+| Execução | Provedor | Resultado |
+|---|---|---|
+| 1 | Groq | 14/15 aprovadas |
+| 2 | Groq | 23/24 avaliadas; 6 execuções perdidas por erros de API |
+| 3 | Groq | 14/15 aprovadas |
+| 4 | Groq | 14/14 aprovadas |
+| 5 | DeepSeek | 15/15 aprovadas |
+| 6 | DeepSeek | 17/17 aprovadas |
+
+**Aprendizado importante: a qualidade do contexto fornecido ao modelo influencia diretamente a confiabilidade das consultas geradas.**
+
+Durante os primeiros testes, o agente apresentou dificuldade recorrente em identificar corretamente o intervalo de horário de pico em uma consulta SQL.
+
+O modelo utilizava um filtro incorreto e retornava uma taxa de 3,37%, enquanto o resultado esperado era 1,95%.
+
+A falha ocorreu em duas das três primeiras execuções.
+
+A correção foi realizada na estrutura dos dados: foram adicionadas as colunas `hora`, `dia_util` e `em_horario_pico` à tabela `chamadas`, acompanhadas de comentários explicativos no schema disponibilizado ao modelo.
+
+Após a alteração, a quarta execução apresentou 14 de 14 respostas aprovadas, incluindo a pergunta que apresentava a falha.
+
+Esse experimento reforçou a importância de projetar schemas e contextos considerando não apenas a estrutura dos dados, mas também a capacidade do modelo de interpretá-los corretamente.
+
+### Resultados com DeepSeek
+
+A quinta execução, utilizando `deepseek-flash`, apresentou 15 de 15 respostas aprovadas.
+
+- Tokens de entrada: 88.663.
+- Tokens de saída: 7.292.
+- Custo estimado: US$ 0,02 a US$ 0,035.
+
+Na sexta execução, após a inclusão da ferramenta `buscar_artigos`, foram obtidas 17 de 17 respostas aprovadas.
+
+- Tokens de entrada: 115.199.
+- Tokens de saída: 8.820.
+- Custo estimado: US$ 0,02 a US$ 0,05.
+
+Os custos são estimativas baseadas nos preços registrados em `config.toml`.
+
+### Limitações da avaliação
+
+A avaliação da ferramenta de artigos científicos verifica se a resposta cita um título retornado pela API, mas não valida a precisão semântica do resumo do artigo.
+
+Além disso, os resultados atuais ainda não permitem estabelecer uma medida robusta de confiabilidade estatística. São necessárias execuções repetidas para avaliar a variabilidade das respostas e a consistência do comportamento entre modelos.
+
+Os erros HTTP 429 relacionados às cotas dos provedores são tratados separadamente das falhas funcionais do agente.
+
+---
+
+## Estrutura do projeto
+
+```text
+agente_piloto/
+├── config.toml
+├── dados/
+│   ├── plataforma.db
+│   ├── avaliacao.jsonl
+│   └── docs/
+│       ├── limites_requisicoes.md
+│       ├── politica_orcamento.md
+│       ├── checklist_deploy_prompt.md
+│       └── severidade_incidentes.md
+├── docs/
+│   └── estudo_de_caso.md
+├── saidas/
+├── src/
+│   ├── gerar_dados.py
+│   ├── llm.py
+│   ├── ferramentas.py
+│   ├── busca_docs.py
+│   ├── buscar_artigos.py
+│   ├── agente.py
+│   └── avaliar.py
+└── tests/
+    └── test_ferramentas.py
+```
+
+---
+
+## Como executar
+
+### 1. Gerar os dados
 
 ```bash
 cd ~/projetos_claude/agente_piloto
+
 python3 src/gerar_dados.py
 ```
 
-Teste do provedor (precisa de `GROQ_API_KEY` no ambiente):
+### 2. Configurar o provedor
+
+Configure o `config.toml` com o provedor, o modelo e a variável de ambiente correspondente à chave de API.
+
+Exemplo de variável de ambiente para Groq:
+
+```bash
+export GROQ_API_KEY="sua-chave"
+```
+
+### 3. Testar o tool calling
 
 ```bash
 uv run --with openai python src/teste_groq_tools.py
 ```
 
-## Estado atual
-_Atualizado em 2026-12-25_
+### 4. Executar a avaliação
 
-- **Pronto:**
-  - dados sintéticos (`dados/plataforma.db`) com os padrões descritos acima;
-  - quatro runbooks em `dados/docs/`;
-  - config de provedor (`config.toml`) e cliente trocável (`src/llm.py`);
-  - teste de tool calling no Groq. Confirmado com `openai/gpt-oss-120b`, `openai/gpt-oss-20b`,
-    `openai/gpt-oss-safeguard-20b` e `qwen/qwen3.8-27b`. Os `llama-prompt-guard-2` não suportam
-    (são classificadores).
-  - `consultar_banco` (só SELECT, banco em modo somente leitura, allowlist de tabelas por
-    autorizador do SQLite, limite de linhas e tempo) e `calcular` (expressões aritméticas sem
-    `eval`), em `src/ferramentas.py`. 31 testes em `tests/test_ferramentas.py`, sem chamar API.
-  - loop do agente em `src/agente.py`: limite de 6 passos, erros de ferramenta devolvidos ao
-    modelo, trace salvo em `saidas/`. Testado com cliente falso (roteiro de respostas), 39
-    testes no total. Não rodou com o modelo real ainda.
-  - `buscar_docs` (`src/busca_docs.py`): busca BM25 nos runbooks, com seção e arquivo de origem.
-    Escolhi busca lexical, sem embeddings, porque os documentos são poucos e curtos; a troca por
-    embeddings fica restrita a esse módulo.
-  - primeira execução real com o Groq: a pergunta sobre a taxa de 429 foi respondida, mas
-    antes da correção o modelo filtrou o status com um valor errado. Corrigido listando os
-    valores reais no schema.
-  - avaliação (`src/avaliar.py`, perguntas em `dados/avaliacao.jsonl`): 15 perguntas em
-    consulta, documentos, combinada, cálculo e recusa. Resultado medido em 2026-12-25:
-    - execução 1: 14 de 15 aprovadas;
-    - execução 2: 23 de 24 avaliadas, com 6 execuções perdidas por erro de API.
-    - a pergunta c6 (taxa fora do pico) errou numa execução (3,37% em vez de 1,95%) e acertou
-      na outra. Isso é variação real do modelo na escrita da consulta SQL.
-  - limite medido na conta do Groq: `openai/gpt-oss-120b` tem 100 requisições por dia no plano
-    gratuito. Uma repetição da avaliação usa cerca de 45. Os erros de API de 429 não são falhas
-    do agente, e a taxa de aprovação não os conta.
-  - execução 3 (2026-12-26, após a cota renovar): 14 de 15 aprovadas, sem erro de API.
-    O c6 falhou de novo, com 3,37% (746 em 22.145). Com as três execuções até agora, esse valor
-    apareceu em duas delas e o correto (1,95%) em uma. Não é ruído aleatório: o modelo tende a
-    montar o mesmo filtro de pico errado.
-  - correção aplicada: a tabela `chamadas` ganhou `hora`, `dia_util` e `em_horario_pico`, com
-    comentário no schema que o modelo recebe. Execução 4 (2026-12-26): 14 de 14 avaliadas
-    aprovadas, incluindo o c6. A r1 (recusa de escrita) não foi avaliada, porque a cota diária
-    acabou nesse ponto. Ela passou nas execuções anteriores e precisa ser rodada de novo.
-  - execução 5 com DeepSeek (`deepseek-flash`, 2026-12-26): 15 de 15 aprovadas, sem erro de API.
-    Tokens: 88.663 de entrada e 7.292 de saída. Custo estimado: US$ 0,02 a 0,035, conforme o
-    horário (ver preços em `config.toml`). Não usa a cota do Groq.
-  - `buscar_artigos` (`src/buscar_artigos.py`): API pública da arXiv, sem chave, com intervalo
-    mínimo de 3 s, como a própria documentação recomenda. Testada sem rede, com resposta Atom
-    de exemplo, e uma chamada real confirmou o formato. 77 testes no total.
-  - avaliação com `buscar_artigos` (execução 6, DeepSeek, 2026-12-26): 17 de 17 aprovadas, incluindo
-    as duas perguntas da arXiv (a1 e a2) e a r1. Tokens: 115.199 de entrada e 8.820 de saída, custo
-    estimado de US$ 0,02 a 0,05. Os artigos mudam com o tempo, então a regra verifica só que a
-    resposta cita um título que a ferramenta devolveu, não que o resumo do artigo esteja certo.
-  - estudo de caso escrito em `docs/estudo_de_caso.md`: arquitetura, decisões, falhas e
-    resultados, com limitações. Sem nome de empregador nem dados do corpus privado.
-- **Próximo passo:** demo simples (FastAPI e Docker, como planejado na etapa 6), e mais uma
-  rodada de avaliação com repetições para medir variação.
-- **Pendências:**
-  - teste com mais perguntas por modelo (o atual é uma chamada só, então não mede confiabilidade);
-  - confirmar o nome do modelo DeepSeek;
-  - confirmar limites do plano gratuito do Groq na página de limites da conta;
-  - confirmar endpoint e limites da API da arXiv;
-  - escrever o conjunto de perguntas de avaliação.
+```bash
+python src/avaliar.py
+```
+
+---
+
+## Estado atual
+
+**Última atualização: 26/12/2026**
+
+### Implementado
+
+- [x] Geração de dados sintéticos e banco SQLite reproduzível.
+- [x] Quatro runbooks documentais.
+- [x] Configuração intercambiável de provedores.
+- [x] Cliente de LLM em `src/llm.py`.
+- [x] Testes de tool calling com modelos do Groq.
+- [x] Ferramenta `consultar_banco`, com restrições de segurança.
+- [x] Ferramenta `calcular`, sem utilização de `eval`.
+- [x] Loop de execução do agente com limite de seis passos.
+- [x] Tratamento de erros e retorno ao modelo.
+- [x] Trace das execuções salvo em `saidas/`.
+- [x] Busca documental com BM25 e identificação de fonte.
+- [x] Integração com a API da arXiv.
+- [x] Avaliação automatizada com perguntas de diferentes categorias.
+- [x] Estudo de caso documentado em `docs/estudo_de_caso.md`.
+
+### Testes e cobertura funcional
+
+- 77 testes automatizados no total, incluindo testes sem chamadas externas.
+- Execuções reais com Groq e DeepSeek.
+- Validação da integração com a API da arXiv utilizando resposta gravada e chamada real.
+- Avaliação de consultas SQL, recuperação documental, cálculos, pesquisas e recusas.
+
+### Próximos passos
+
+- [ ] Construir uma demonstração pública utilizando FastAPI e Docker.
+- [ ] Realizar novas execuções da avaliação para medir variabilidade e consistência.
+- [ ] Ampliar a quantidade de perguntas por modelo.
+- [ ] Reavaliar a recusa de operações de escrita após a alteração do schema.
+- [ ] Confirmar o nome comercial e a identificação definitiva do modelo DeepSeek utilizado.
+- [ ] Revisar limites de utilização e preços dos provedores.
+- [ ] Validar os limites operacionais da API da arXiv.
+
+---
+
+## Aprendizados
+
+Este projeto explora uma questão central no desenvolvimento de aplicações com IA: **um agente funcional precisa de muito mais do que um bom modelo de linguagem.**
+
+A confiabilidade depende da combinação entre modelo, contexto, ferramentas, contratos de execução, validações e mecanismos de avaliação.
+
+Alguns dos principais aprendizados até aqui:
+
+- Tool calling exige controle explícito do ciclo de execução.
+- Schemas e descrições das ferramentas influenciam diretamente as decisões do modelo.
+- Consultas SQL geradas por LLM precisam de validação e restrições de segurança.
+- A recuperação documental deve ser adequada ao volume e à natureza dos documentos.
+- Avaliações automatizadas ajudam a identificar falhas que não aparecem em testes pontuais.
+- Resultados de uma única execução não são suficientes para demonstrar confiabilidade.
+- Custos, latência e limites dos provedores também fazem parte da engenharia do agente.
+
+**Agente Piloto é um estudo prático de AI Engineering, explorando a construção de agentes com ferramentas, integração de sistemas, segurança e avaliação de qualidade.**
